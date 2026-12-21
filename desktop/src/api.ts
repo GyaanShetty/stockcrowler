@@ -54,6 +54,31 @@ export interface NewsItem {
   source: string;
 }
 
+export interface XrayFlag { level: "warn" | "info"; text: string; basis: string; }
+
+export interface Xray {
+  score: number;
+  grade: string;
+  concentration: {
+    hhi_stock: number;
+    hhi_sector: number;
+    effective_stocks: number;
+    effective_sectors: number;
+    num_stocks: number;
+    num_sectors: number;
+    top_holding: { name: string; weight: number };
+    top_sector: { name: string; weight: number };
+  };
+  flags: XrayFlag[];
+  benchmark: {
+    single_stock_cap: number;
+    single_sector_cap: number;
+    min_effective_stocks: number;
+    basis: string;
+  };
+  disclaimer: string;
+}
+
 export interface TickerContext {
   symbol: string;
   what_this_is: string;
@@ -89,6 +114,7 @@ export const api = {
   news: (limit = 25) => get<NewsItem[]>(`/news?limit=${limit}`),
   tickerContext: (symbol: string) =>
     get<TickerContext>(`/ticker/${encodeURIComponent(symbol)}/context`),
+  xray: () => get<Xray>("/portfolio/xray"),
 };
 
 export function fmtINR(n: number | null | undefined): string {

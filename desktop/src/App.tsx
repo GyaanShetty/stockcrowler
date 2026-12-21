@@ -4,7 +4,7 @@ import {
 } from "recharts";
 import {
   api, fmtINR, fmtPct, Holding, Summary, Mover, Movers, SearchHit,
-  NewsItem, TickerContext,
+  NewsItem, TickerContext, Xray,
 } from "./api";
 
 const COLORS = ["#58a6ff", "#3fb950", "#d29922", "#bc8cff", "#f85149", "#8b949e"];
@@ -40,18 +40,20 @@ function Dashboard() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [alloc, setAlloc] = useState<Record<string, number>>({});
+  const [xray, setXray] = useState<Xray | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
     try {
       setError(null);
       await api.sync();
-      const [s, h, a] = await Promise.all([
-        api.summary(), api.holdings(), api.allocation("sector"),
+      const [s, h, a, x] = await Promise.all([
+        api.summary(), api.holdings(), api.allocation("sector"), api.xray(),
       ]);
       setSummary(s);
       setHoldings(h);
       setAlloc(a.allocation);
+      setXray(x);
     } catch (e) {
       setError(String(e) + " — is the core API running on :8787?");
     }
@@ -113,8 +115,50 @@ function Dashboard() {
           </div>
         </div>
       </div>
+
+      {xray && <XrayPanel x={xray} />}
     </>
   );
+}
+
+function XrayPanel({ x }: { x: Xray }) {
+  const c = x.concentration;
+  const scoreCls = x.score >= 70 ? "pos" : x.score >= 40 ? "" : "neg";
+  return (
+    <div className="xray">
+      <div className="section-title">Portfolio X-ray</div>
+      <div className="xray-body">
+        <div className="score-box">
+          <div className={`score ${scoreCls}`}>{x.score}</div>
+          <div className="muted small">DIVERSIFICATION · GRADE {x.grade}</div>
+        </div>
+        {c.top_holding && (
+          <div className="xray-stats">
+            <Metric k="Top holding" v={`${c.top_holding.name} · ${c.top_holding.weight.toFixed(1)}%`} />
+            <Metric k="Top sector" v={`${c.top_sector.name} · ${c.top_sector.weight.toFixed(1)}%`} />
+            <Metric k="Effective names" v={`${c.effective_stocks} / ${c.num_stocks}`} />
+            <Metric k="Sectors" v={`${c.num_sectors}`} />
+            <Metric k="HHI (stock)" v={c.hhi_stock.toFixed(3)} />
+            <Metric k="HHI (sector)" v={c.hhi_sector.toFixed(3)} />
+          </div>
+        )}
+      </div>
+      <ul className="flags">
+        {x.flags.map((f, i) => (
+          <li key={i} className={f.level === "warn" ? "neg" : "muted"}>
+            {f.level === "warn" ? "▲ " : "• "}{f.text}
+            <span className="muted small"> ({f.basis})</span>
+          </li>
+        ))}
+        {x.flags.length === 0 && <li className="muted">No concentration flags.</li>}
+      </ul>
+      <p className="muted small">Reference: {x.benchmark.basis}</p>
+    </div>
+  );
+}
+
+function Metric({ k, v }: { k: string; v: string }) {
+  return <div className="metric"><span className="muted small">{k}</span><span>{v}</span></div>;
 }
 
 /* ---------------- Markets tab ---------------- */

@@ -21,6 +21,7 @@ from app.learning import (
     journal_due, seed_concepts,
 )
 from app.learning.curriculum import BY_SLUG, cards_for_event
+from app.analytics.xray import xray as portfolio_xray
 from app.markets import latest_close, movers as mkt_movers, search_tickers, symbol_news
 from app.repo import apply_latest_prices, load_holdings, load_transactions
 from app.scenario import scenario
@@ -115,6 +116,14 @@ def news(limit: int = 50) -> list[dict]:
             "SELECT * FROM news ORDER BY COALESCE(published_at, fetched_at) DESC "
             "LIMIT ?", (limit,)).fetchall()
     return [dict(r) for r in rows]
+
+
+@app.get("/portfolio/xray")
+def portfolio_xray_view() -> dict:
+    """Concentration + diversification score for the current holdings."""
+    with session() as conn:
+        holdings = apply_latest_prices(conn, load_holdings(conn))
+    return portfolio_xray(holdings)
 
 
 @app.get("/markets/movers")
