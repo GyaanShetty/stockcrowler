@@ -98,3 +98,21 @@ th { color: var(--muted); font-weight: 500; font-size: 11px; text-transform: upp
 .metric span:last-child { font-size: 15px; }
 .flags { list-style: none; margin: 14px 0 6px; padding: 0; }
 .flags li { padding: 4px 0; font-size: 13px; }
+
+/* v2 slice 3: plan tab */
+.question { margin: 14px 0; }
+.q-text { margin-bottom: 8px; }
+.q-opts { display: flex; gap: 8px; flex-wrap: wrap; }
+.opt { font-size: 13px; }
+.opt.on { border-color: var(--accent); color: var(--accent); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+.plan-result {
+  margin-top: 16px; background: var(--panel); border: 1px solid var(--border);
+  border-radius: 8px; padding: 16px;
+}
+.alloc-bars { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.alloc-row { display: flex; align-items: center; gap: 12px; }
+.alloc-label { width: 64px; color: var(--muted); font-size: 12px; }
+.alloc-track { flex: 1; height: 16px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+.alloc-fill { height: 100%; }
+.alloc-pct { width: 44px; text-align: right; }

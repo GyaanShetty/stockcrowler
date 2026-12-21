@@ -4,11 +4,11 @@ import {
 } from "recharts";
 import {
   api, fmtINR, fmtPct, Holding, Summary, Mover, Movers, SearchHit,
-  NewsItem, TickerContext, Xray,
+  NewsItem, TickerContext, Xray, PlanQuestion, PlanResult,
 } from "./api";
 
 const COLORS = ["#58a6ff", "#3fb950", "#d29922", "#bc8cff", "#f85149", "#8b949e"];
-type Tab = "dashboard" | "markets";
+type Tab = "dashboard" | "markets" | "plan";
 
 export function App() {
   const [tab, setTab] = useState<Tab>("dashboard");
@@ -22,10 +22,14 @@ export function App() {
                   onClick={() => setTab("dashboard")}>Dashboard</button>
           <button className={tab === "markets" ? "tab on" : "tab"}
                   onClick={() => setTab("markets")}>Markets</button>
+          <button className={tab === "plan" ? "tab on" : "tab"}
+                  onClick={() => setTab("plan")}>Plan</button>
         </nav>
       </div>
 
-      {tab === "dashboard" ? <Dashboard /> : <Markets />}
+      {tab === "dashboard" && <Dashboard />}
+      {tab === "markets" && <Markets />}
+      {tab === "plan" && <Plan />}
 
       <p className="disclaimer">
         Educational and decision-support tool, not SEBI-registered investment advice.
@@ -159,6 +163,112 @@ function XrayPanel({ x }: { x: Xray }) {
 
 function Metric({ k, v }: { k: string; v: string }) {
   return <div className="metric"><span className="muted small">{k}</span><span>{v}</span></div>;
+}
+
+/* ---------------- Plan tab ---------------- */
+
+function Plan() {
+  const [questions, setQuestions] = useState<PlanQuestion[]>([]);
+  const [answers, setAnswers] = useState<number[]>([]);
+  const [result, setResult] = useState<PlanResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.planQuestionnaire()
+      .then((qs) => { setQuestions(qs); setAnswers(qs.map(() => -1)); })
+      .catch((e) => setError(String(e) + " — is the core API running on :8787?"));
+  }, []);
+
+  const answered = answers.length > 0 && answers.every((a) => a >= 0);
+
+  async function submit() {
+    try { setError(null); setResult(await api.plan(answers)); }
+    catch (e) { setError(String(e)); }
+  }
+
+  return (
+    <>
+      {error && <p className="neg">{error}</p>}
+      <div className="section-title">Your risk profile</div>
+      {questions.map((q, qi) => (
+        <div key={q.id} className="question">
+          <div className="q-text">{q.text}</div>
+          <div className="q-opts">
+            {q.options.map((o) => (
+              <button key={o.label}
+                className={answers[qi] === o.score ? "opt on" : "opt"}
+                onClick={() => setAnswers((a) => a.map((v, i) => (i === qi ? o.score : v)))}>
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="toolbar" style={{ justifyContent: "flex-start" }}>
+        <button disabled={!answered} onClick={submit}>See my model allocation →</button>
+      </div>
+
+      {result && <PlanResultView r={result} />}
+    </>
+  );
+}
+
+function PlanResultView({ r }: { r: PlanResult }) {
+  const m = r.model;
+  return (
+    <div className="plan-result">
+      <div className="section-title">
+        Model: {m.label} <span className="muted small">(score {r.score}/{r.max_score})</span>
+      </div>
+
+      <div className="alloc-bars">
+        <AllocBar label="Equity" pct={m.equity} color="#58a6ff" />
+        <AllocBar label="Debt" pct={m.debt} color="#3fb950" />
+        <AllocBar label="Gold" pct={m.gold} color="#d29922" />
+      </div>
+      <p className="muted small">{m.basis}</p>
+
+      <div className="section-title">Gap vs your visible holdings</div>
+      <table>
+        <thead><tr><th>Asset</th><th>You</th><th>Model</th><th>Gap</th></tr></thead>
+        <tbody>
+          {r.asset_gap.map((g) => (
+            <tr key={g.asset}>
+              <td>{g.asset}</td>
+              <td>{g.current.toFixed(0)}%</td>
+              <td>{g.target.toFixed(0)}%</td>
+              <td className={g.gap > 0 ? "pos" : g.gap < 0 ? "neg" : ""}>
+                {g.gap > 0 ? "+" : ""}{g.gap.toFixed(0)}%
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {r.sector_flags.length > 0 && (
+        <ul className="flags">
+          {r.sector_flags.map((f, i) => (
+            <li key={i} className="neg">▲ {f}</li>
+          ))}
+        </ul>
+      )}
+
+      <p className="muted small">{r.note}</p>
+      <p className="disclaimer">{r.disclaimer}</p>
+    </div>
+  );
+}
+
+function AllocBar({ label, pct, color }: { label: string; pct: number; color: string }) {
+  return (
+    <div className="alloc-row">
+      <span className="alloc-label">{label}</span>
+      <div className="alloc-track">
+        <div className="alloc-fill" style={{ width: `${pct}%`, background: color }} />
+      </div>
+      <span className="alloc-pct">{pct}%</span>
+    </div>
+  );
 }
 
 /* ---------------- Markets tab ---------------- */

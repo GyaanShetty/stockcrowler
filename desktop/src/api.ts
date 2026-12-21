@@ -96,6 +96,40 @@ async function get<T>(path: string): Promise<T> {
   return r.json() as Promise<T>;
 }
 
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const r = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`${path} -> ${r.status}`);
+  return r.json() as Promise<T>;
+}
+
+export interface PlanQuestion {
+  id: string;
+  text: string;
+  options: { label: string; score: number }[];
+}
+
+export interface AssetGap { asset: string; current: number; target: number; gap: number; }
+
+export interface PlanResult {
+  profile: string;
+  score: number;
+  max_score: number;
+  model: {
+    equity: number; debt: number; gold: number;
+    equity_sector_cap: number; label: string; basis: string;
+  };
+  visible_equity_pct: number;
+  asset_gap: AssetGap[];
+  equity_sectors: Record<string, number>;
+  sector_flags: string[];
+  note: string;
+  disclaimer: string;
+}
+
 export const api = {
   health: () => get<{ status: string }>("/health"),
   sync: async () => {
@@ -115,6 +149,8 @@ export const api = {
   tickerContext: (symbol: string) =>
     get<TickerContext>(`/ticker/${encodeURIComponent(symbol)}/context`),
   xray: () => get<Xray>("/portfolio/xray"),
+  planQuestionnaire: () => get<PlanQuestion[]>("/plan/questionnaire"),
+  plan: (answers: number[]) => post<PlanResult>("/plan", { answers }),
 };
 
 export function fmtINR(n: number | null | undefined): string {

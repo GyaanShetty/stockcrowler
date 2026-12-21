@@ -22,6 +22,7 @@ from app.learning import (
 )
 from app.learning.curriculum import BY_SLUG, cards_for_event
 from app.analytics.xray import xray as portfolio_xray
+from app.plan import QUESTIONNAIRE, evaluate as plan_evaluate
 from app.markets import latest_close, movers as mkt_movers, search_tickers, symbol_news
 from app.repo import apply_latest_prices, load_holdings, load_transactions
 from app.scenario import scenario
@@ -116,6 +117,24 @@ def news(limit: int = 50) -> list[dict]:
             "SELECT * FROM news ORDER BY COALESCE(published_at, fetched_at) DESC "
             "LIMIT ?", (limit,)).fetchall()
     return [dict(r) for r in rows]
+
+
+class PlanAnswers(BaseModel):
+    answers: list[int]
+
+
+@app.get("/plan/questionnaire")
+def plan_questionnaire() -> list[dict]:
+    """The risk questionnaire (questions + scored options)."""
+    return QUESTIONNAIRE
+
+
+@app.post("/plan")
+def plan_evaluate_view(body: PlanAnswers) -> dict:
+    """Map answers to a public model allocation + gap vs visible holdings."""
+    with session() as conn:
+        holdings = apply_latest_prices(conn, load_holdings(conn))
+    return plan_evaluate(body.answers, holdings)
 
 
 @app.get("/portfolio/xray")
