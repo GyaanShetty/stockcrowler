@@ -34,7 +34,10 @@ app = FastAPI(title="Market Mentor Core", version=__version__)
 # The Tauri dev server (Vite) runs on localhost; allow it in dev.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:1420", "http://127.0.0.1:1420", "tauri://localhost"],
+    # Local-first app: allow any localhost/127.0.0.1 origin (Vite, the desktop
+    # shell, and the extension panel loaded as a local page) plus the Tauri
+    # scheme. Nothing is exposed beyond the machine (server binds to 127.0.0.1).
+    allow_origin_regex=r"^(https?://(localhost|127\.0\.0\.1)(:\d+)?|tauri://localhost)$",
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
