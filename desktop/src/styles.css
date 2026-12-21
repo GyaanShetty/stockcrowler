@@ -116,3 +116,26 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .alloc-track { flex: 1; height: 16px; background: var(--bg); border-radius: 4px; overflow: hidden; }
 .alloc-fill { height: 100%; }
 .alloc-pct { width: 44px; text-align: right; }
+
+/* v2 slice 4: learn tab */
+.accent { color: var(--accent); }
+.inline-btn { margin-left: 10px; padding: 2px 8px; font-size: 11px; }
+.feed { list-style: none; margin: 8px 0; padding: 0; }
+.feed li { padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.feed a { color: var(--text); text-decoration: none; }
+.feed a:hover { color: var(--accent); }
+.badge-kind {
+  font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px;
+  border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; color: var(--muted);
+}
+.cards { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.learn-card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.learn-head {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 12px 14px; cursor: pointer;
+}
+.learn-body { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+.learn-body p { margin: 0; color: var(--muted); line-height: 1.5; }
+.quiz { display: flex; flex-direction: column; gap: 6px; }
+.opt.correct { border-color: var(--pos); color: var(--pos); }
+.opt.wrong { border-color: var(--neg); color: var(--neg); }

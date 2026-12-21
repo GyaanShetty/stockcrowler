@@ -5,10 +5,11 @@ import {
 import {
   api, fmtINR, fmtPct, Holding, Summary, Mover, Movers, SearchHit,
   NewsItem, TickerContext, Xray, PlanQuestion, PlanResult,
+  Alert, Filing, ConceptCard,
 } from "./api";
 
 const COLORS = ["#58a6ff", "#3fb950", "#d29922", "#bc8cff", "#f85149", "#8b949e"];
-type Tab = "dashboard" | "markets" | "plan";
+type Tab = "dashboard" | "markets" | "plan" | "learn";
 
 export function App() {
   const [tab, setTab] = useState<Tab>("dashboard");
@@ -24,12 +25,15 @@ export function App() {
                   onClick={() => setTab("markets")}>Markets</button>
           <button className={tab === "plan" ? "tab on" : "tab"}
                   onClick={() => setTab("plan")}>Plan</button>
+          <button className={tab === "learn" ? "tab on" : "tab"}
+                  onClick={() => setTab("learn")}>Learn</button>
         </nav>
       </div>
 
       {tab === "dashboard" && <Dashboard />}
       {tab === "markets" && <Markets />}
       {tab === "plan" && <Plan />}
+      {tab === "learn" && <Learn />}
 
       <p className="disclaimer">
         Educational and decision-support tool, not SEBI-registered investment advice.
@@ -267,6 +271,138 @@ function AllocBar({ label, pct, color }: { label: string; pct: number; color: st
         <div className="alloc-fill" style={{ width: `${pct}%`, background: color }} />
       </div>
       <span className="alloc-pct">{pct}%</span>
+    </div>
+  );
+}
+
+/* ---------------- Learn tab ---------------- */
+
+function Learn() {
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [filings, setFilings] = useState<Filing[]>([]);
+  const [cards, setCards] = useState<ConceptCard[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  async function load() {
+    try {
+      setError(null);
+      const [a, f, c] = await Promise.all([api.alerts(), api.filings(), api.learnCards()]);
+      setAlerts(a); setFilings(f); setCards(c);
+    } catch (e) {
+      setError(String(e) + " — is the core API running on :8787?");
+    }
+  }
+  useEffect(() => { load(); }, []);
+
+  async function evaluate() {
+    try { const r = await api.evaluateAlerts(); setNote(`Evaluated — ${r.created} alert(s).`); await load(); }
+    catch (e) { setError(String(e)); }
+  }
+  async function grade(slug: string, g: number) {
+    const r = await api.gradeCard(slug, g);
+    setNote(`Scheduled "${slug}" — next review in ${r.interval_days} day(s).`);
+    await load();
+  }
+
+  const order = { due: 0, new: 1, scheduled: 2 } as const;
+  const sorted = [...cards].sort((a, b) => order[a.status] - order[b.status]);
+
+  return (
+    <>
+      {error && <p className="neg">{error}</p>}
+      {note && <p className="muted small">{note}</p>}
+
+      <div className="row">
+        <div>
+          <div className="section-title">Alerts
+            <button className="inline-btn" onClick={evaluate}>Evaluate now</button>
+          </div>
+          <ul className="feed">
+            {alerts.map((a) => (
+              <li key={a.id}>
+                <span className="badge-kind">{a.kind}</span>
+                {a.symbol && <span className="sym"> {a.symbol}</span>}
+                <span> {a.message}</span>
+              </li>
+            ))}
+            {alerts.length === 0 && (
+              <li className="muted">No alerts yet — needs ~20 days of price history
+                or an allocation target. Click “Evaluate now”.</li>
+            )}
+          </ul>
+        </div>
+
+        <div>
+          <div className="section-title">Filings</div>
+          <ul className="feed">
+            {filings.map((f) => (
+              <li key={f.id}>
+                {f.symbol && <span className="sym">{f.symbol} </span>}
+                {f.url ? <a href={f.url} target="_blank" rel="noreferrer">{f.title}</a>
+                       : <span>{f.title}</span>}
+                {f.category && <span className="muted small"> · {f.category}</span>}
+              </li>
+            ))}
+            {filings.length === 0 && (
+              <li className="muted">No filings pulled — the BSE source is blocked from
+                data-center IPs; works from a home connection.</li>
+            )}
+          </ul>
+        </div>
+      </div>
+
+      <div className="section-title">Concepts to learn</div>
+      <div className="cards">
+        {sorted.map((c) => <LearnCard key={c.slug} card={c} onGrade={grade} />)}
+      </div>
+
+      <p className="disclaimer">
+        Educational and decision-support tool, not SEBI-registered investment advice.
+      </p>
+    </>
+  );
+}
+
+function LearnCard({ card, onGrade }: { card: ConceptCard; onGrade: (s: string, g: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const [picks, setPicks] = useState<Record<number, number>>({});
+  const statusCls = card.status === "due" ? "neg" : card.status === "new" ? "accent" : "muted";
+
+  return (
+    <div className="learn-card">
+      <div className="learn-head" onClick={() => setOpen((o) => !o)}>
+        <span>{open ? "▾" : "▸"} {card.title}</span>
+        <span className={`small ${statusCls}`}>{card.status.toUpperCase()}</span>
+      </div>
+      {open && (
+        <div className="learn-body">
+          <p>{card.body_md.replace(/\*\*/g, "")}</p>
+          {card.quiz.map((q, qi) => (
+            <div key={qi} className="quiz">
+              <div className="q-text small">{q.q}</div>
+              <div className="q-opts">
+                {q.options.map((o, oi) => {
+                  const picked = picks[qi];
+                  const cls = picked === undefined ? "opt"
+                    : oi === q.answer_idx ? "opt correct"
+                    : oi === picked ? "opt wrong" : "opt";
+                  return (
+                    <button key={oi} className={cls}
+                      onClick={() => setPicks((p) => ({ ...p, [qi]: oi }))}>{o}</button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+          <div className="q-opts" style={{ marginTop: 10 }}>
+            <span className="muted small">Rate recall:</span>
+            <button className="opt" onClick={() => onGrade(card.slug, 1)}>Forgot</button>
+            <button className="opt" onClick={() => onGrade(card.slug, 3)}>OK</button>
+            <button className="opt" onClick={() => onGrade(card.slug, 5)}>Easy</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

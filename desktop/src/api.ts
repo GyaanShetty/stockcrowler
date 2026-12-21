@@ -79,6 +79,36 @@ export interface Xray {
   disclaimer: string;
 }
 
+export interface Alert {
+  id: number;
+  kind: string;
+  symbol?: string | null;
+  message?: string | null;
+  created_at?: string | null;
+}
+
+export interface Filing {
+  id: number;
+  symbol?: string | null;
+  title?: string | null;
+  category?: string | null;
+  url?: string | null;
+  filed_at?: string | null;
+  source: string;
+}
+
+export interface QuizQ { q: string; options: string[]; answer_idx: number; }
+
+export interface ConceptCard {
+  slug: string;
+  title: string;
+  node: string;
+  body_md: string;
+  quiz: QuizQ[];
+  status: "new" | "due" | "scheduled";
+  due_date: string | null;
+}
+
 export interface TickerContext {
   symbol: string;
   what_this_is: string;
@@ -151,6 +181,13 @@ export const api = {
   xray: () => get<Xray>("/portfolio/xray"),
   planQuestionnaire: () => get<PlanQuestion[]>("/plan/questionnaire"),
   plan: (answers: number[]) => post<PlanResult>("/plan", { answers }),
+  alerts: () => get<Alert[]>("/alerts"),
+  evaluateAlerts: () => post<{ created: number }>("/alerts/evaluate", {}),
+  filings: (limit = 25) => get<Filing[]>(`/filings?limit=${limit}`),
+  learnCards: () => get<ConceptCard[]>("/learn/cards"),
+  gradeCard: (slug: string, grade: number) =>
+    post<{ slug: string; interval_days: number; due_date: string | null }>(
+      "/learn/grade", { slug, grade }),
 };
 
 export function fmtINR(n: number | null | undefined): string {

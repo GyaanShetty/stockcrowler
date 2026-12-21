@@ -199,6 +199,30 @@ def learn_due() -> dict:
         return {"due_concepts": due_reviews(conn), "journal_due": journal_due(conn)}
 
 
+@app.get("/learn/cards")
+def learn_cards() -> list[dict]:
+    """Full concept cards (teaching body + quiz), each with its review status:
+    'new' (never studied), 'due' (review date reached), or 'scheduled'."""
+    today = date.today().isoformat()
+    with session() as conn:
+        seed_concepts(conn)
+        reviews = {r["slug"]: r["due_date"] for r in conn.execute(
+            "SELECT slug, due_date FROM concept_reviews").fetchall()}
+    out = []
+    for c in BY_SLUG.values():
+        if c.slug not in reviews:
+            status, due_date = "new", None
+        else:
+            due_date = reviews[c.slug]
+            status = "due" if (due_date and due_date <= today) else "scheduled"
+        out.append({
+            "slug": c.slug, "title": c.title, "node": c.curriculum_node,
+            "body_md": c.body_md, "quiz": c.quiz,
+            "status": status, "due_date": due_date,
+        })
+    return out
+
+
 class GradeIn(BaseModel):
     slug: str
     grade: int
