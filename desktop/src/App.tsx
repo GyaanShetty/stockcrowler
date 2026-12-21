@@ -2,11 +2,41 @@ import { useEffect, useState } from "react";
 import {
   PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RTooltip,
 } from "recharts";
-import { api, fmtINR, fmtPct, Holding, Summary } from "./api";
+import {
+  api, fmtINR, fmtPct, Holding, Summary, Mover, Movers, SearchHit,
+  NewsItem, TickerContext,
+} from "./api";
 
 const COLORS = ["#58a6ff", "#3fb950", "#d29922", "#bc8cff", "#f85149", "#8b949e"];
+type Tab = "dashboard" | "markets";
 
 export function App() {
+  const [tab, setTab] = useState<Tab>("dashboard");
+
+  return (
+    <div className="app">
+      <div className="topbar">
+        <h1>MARKET MENTOR</h1>
+        <nav className="tabs">
+          <button className={tab === "dashboard" ? "tab on" : "tab"}
+                  onClick={() => setTab("dashboard")}>Dashboard</button>
+          <button className={tab === "markets" ? "tab on" : "tab"}
+                  onClick={() => setTab("markets")}>Markets</button>
+        </nav>
+      </div>
+
+      {tab === "dashboard" ? <Dashboard /> : <Markets />}
+
+      <p className="disclaimer">
+        Educational and decision-support tool, not SEBI-registered investment advice.
+      </p>
+    </div>
+  );
+}
+
+/* ---------------- Dashboard tab ---------------- */
+
+function Dashboard() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [alloc, setAlloc] = useState<Record<string, number>>({});
@@ -26,33 +56,22 @@ export function App() {
       setError(String(e) + " — is the core API running on :8787?");
     }
   }
-
   useEffect(() => { load(); }, []);
 
   const pieData = Object.entries(alloc).map(([name, value]) => ({ name, value }));
   const signClass = (n: number) => (n >= 0 ? "pos" : "neg");
 
   return (
-    <div className="app">
-      <div className="topbar">
-        <h1>MARKET MENTOR</h1>
-        <button onClick={load}>↻ Refresh</button>
-      </div>
-
+    <>
+      <div className="toolbar"><button onClick={load}>↻ Refresh</button></div>
       {error && <p className="neg">{error}</p>}
 
       <div className="grid">
         <Stat label="Portfolio value" value={fmtINR(summary?.market_value)} />
-        <Stat
-          label="Unrealised P&L"
-          value={summary ? fmtINR(summary.pnl) : "—"}
-          cls={summary ? signClass(summary.pnl) : ""}
-        />
-        <Stat
-          label="Return"
-          value={summary ? `${summary.pnl_pct.toFixed(1)}%` : "—"}
-          cls={summary ? signClass(summary.pnl_pct) : ""}
-        />
+        <Stat label="Unrealised P&L" value={summary ? fmtINR(summary.pnl) : "—"}
+              cls={summary ? signClass(summary.pnl) : ""} />
+        <Stat label="Return" value={summary ? `${summary.pnl_pct.toFixed(1)}%` : "—"}
+              cls={summary ? signClass(summary.pnl_pct) : ""} />
         <Stat label="XIRR (overall)" value={fmtPct(summary?.xirr_overall)} />
       </div>
 
@@ -94,8 +113,136 @@ export function App() {
           </div>
         </div>
       </div>
+    </>
+  );
+}
 
-      <p className="disclaimer">{summary?.disclaimer}</p>
+/* ---------------- Markets tab ---------------- */
+
+function Markets() {
+  const [movers, setMovers] = useState<Movers | null>(null);
+  const [news, setNews] = useState<NewsItem[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [selected, setSelected] = useState<TickerContext | null>(null);
+
+  async function load() {
+    try {
+      setError(null);
+      const [m, n] = await Promise.all([api.movers(8), api.news(25)]);
+      setMovers(m);
+      setNews(n);
+    } catch (e) {
+      setError(String(e) + " — is the core API running on :8787?");
+    }
+  }
+  useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    if (!q.trim()) { setHits([]); return; }
+    const t = setTimeout(async () => {
+      try { setHits(await api.searchTickers(q)); } catch { /* ignore */ }
+    }, 180);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  async function pick(symbol: string) {
+    setQ(symbol);
+    setHits([]);
+    try { setSelected(await api.tickerContext(symbol)); } catch { setSelected(null); }
+  }
+
+  return (
+    <>
+      <div className="toolbar"><button onClick={load}>↻ Refresh</button></div>
+      {error && <p className="neg">{error}</p>}
+
+      <div className="search-wrap">
+        <input className="search" placeholder="Search any NSE ticker — e.g. INFY, TATA, HDFC"
+               value={q} onChange={(e) => setQ(e.target.value)} />
+        {hits.length > 0 && (
+          <ul className="hits">
+            {hits.map((h) => (
+              <li key={h.symbol} onClick={() => pick(h.symbol)}>
+                <span className="sym">{h.symbol}</span>
+                <span className="muted">{fmtINR(h.close)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {selected && <TickerCard ctx={selected} onClose={() => setSelected(null)} />}
+
+      <div className="row">
+        <MoversList title="Top gainers" items={movers?.gainers ?? []} />
+        <MoversList title="Top losers" items={movers?.losers ?? []} />
+      </div>
+      {movers?.date && (
+        <p className="muted small">
+          {movers.date} · change = {movers.basis} (intraday, until prev-close is added)
+        </p>
+      )}
+
+      <div className="section-title">Market news</div>
+      <ul className="news">
+        {news.map((n) => (
+          <li key={n.id}>
+            <a href={n.url} target="_blank" rel="noreferrer">{n.title}</a>
+            <span className="muted small"> · {n.source}</span>
+          </li>
+        ))}
+        {news.length === 0 && <li className="muted">No news yet — run the news sweep.</li>}
+      </ul>
+    </>
+  );
+}
+
+function MoversList({ title, items }: { title: string; items: Mover[] }) {
+  return (
+    <div>
+      <div className="section-title">{title}</div>
+      <table>
+        <thead><tr><th>Symbol</th><th>Close</th><th>Change</th></tr></thead>
+        <tbody>
+          {items.map((m) => (
+            <tr key={m.symbol}>
+              <td>{m.symbol}</td>
+              <td>{fmtINR(m.close)}</td>
+              <td className={m.change_pct >= 0 ? "pos" : "neg"}>
+                {m.change_pct >= 0 ? "+" : ""}{m.change_pct.toFixed(2)}%
+              </td>
+            </tr>
+          ))}
+          {items.length === 0 && <tr><td colSpan={3} className="muted">No data</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function TickerCard({ ctx, onClose }: { ctx: TickerContext; onClose: () => void }) {
+  return (
+    <div className="ticker-card">
+      <div className="ticker-head">
+        <span className="sym big">{ctx.symbol}</span>
+        {ctx.price && <span className="muted">{fmtINR(ctx.price.close)} · {ctx.price.date}</span>}
+        {ctx.held && <span className="badge">HELD</span>}
+        <button className="x" onClick={onClose}>✕</button>
+      </div>
+      <div className="muted">{ctx.what_this_is}</div>
+      <div>{ctx.fit}</div>
+      {ctx.news.length > 0 && (
+        <ul className="news small">
+          {ctx.news.map((n) => (
+            <li key={n.id}><a href={n.url} target="_blank" rel="noreferrer">{n.title}</a></li>
+          ))}
+        </ul>
+      )}
+      {ctx.learn.length > 0 && (
+        <div className="muted small">Learn: {ctx.learn.map((l) => l.title).join(" · ")}</div>
+      )}
     </div>
   );
 }

@@ -22,6 +22,49 @@ export interface Holding {
   market_value: number | null;
 }
 
+export interface Mover {
+  symbol: string;
+  exchange: string;
+  open: number;
+  close: number;
+  volume: number | null;
+  change_pct: number;
+}
+
+export interface Movers {
+  date: string | null;
+  basis: string;
+  gainers: Mover[];
+  losers: Mover[];
+}
+
+export interface SearchHit {
+  symbol: string;
+  exchange: string;
+  date: string;
+  close: number;
+}
+
+export interface NewsItem {
+  id: number;
+  title: string;
+  url: string;
+  published_at: string | null;
+  summary: string | null;
+  source: string;
+}
+
+export interface TickerContext {
+  symbol: string;
+  what_this_is: string;
+  fit: string;
+  held: boolean;
+  price: { date: string; close: number; open: number | null } | null;
+  news: NewsItem[];
+  learn: { slug: string; title: string }[];
+  disclaimer: string;
+}
+
 async function get<T>(path: string): Promise<T> {
   const r = await fetch(`${BASE}${path}`);
   if (!r.ok) throw new Error(`${path} -> ${r.status}`);
@@ -40,6 +83,12 @@ export const api = {
     get<{ dimension: string; allocation: Record<string, number> }>(
       `/portfolio/allocation?dimension=${dim}`
     ),
+  movers: (limit = 8) => get<Movers>(`/markets/movers?limit=${limit}`),
+  searchTickers: (q: string, limit = 15) =>
+    get<SearchHit[]>(`/tickers/search?q=${encodeURIComponent(q)}&limit=${limit}`),
+  news: (limit = 25) => get<NewsItem[]>(`/news?limit=${limit}`),
+  tickerContext: (symbol: string) =>
+    get<TickerContext>(`/ticker/${encodeURIComponent(symbol)}/context`),
 };
 
 export function fmtINR(n: number | null | undefined): string {

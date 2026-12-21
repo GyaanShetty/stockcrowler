@@ -21,6 +21,7 @@ from app.learning import (
     journal_due, seed_concepts,
 )
 from app.learning.curriculum import BY_SLUG, cards_for_event
+from app.markets import latest_close, movers as mkt_movers, search_tickers, symbol_news
 from app.repo import apply_latest_prices, load_holdings, load_transactions
 from app.scenario import scenario
 from app.sync import sync_portfolio
@@ -114,6 +115,20 @@ def news(limit: int = 50) -> list[dict]:
             "SELECT * FROM news ORDER BY COALESCE(published_at, fetched_at) DESC "
             "LIMIT ?", (limit,)).fetchall()
     return [dict(r) for r in rows]
+
+
+@app.get("/markets/movers")
+def markets_movers(limit: int = 10) -> dict:
+    """Top gainers/losers for the latest trading day (intraday open->close %)."""
+    with session() as conn:
+        return mkt_movers(conn, limit=limit)
+
+
+@app.get("/tickers/search")
+def tickers_search(q: str, limit: int = 20) -> list[dict]:
+    """Search the full stored NSE/BSE universe by symbol substring."""
+    with session() as conn:
+        return search_tickers(conn, q, limit=limit)
 
 
 @app.get("/alerts")
@@ -286,10 +301,16 @@ def ticker_context(symbol: str) -> dict:
                "Adding it would change your allocation and concentration.")
     learn = [{"slug": c.slug, "title": c.title}
              for c in cards_for_event("metric_view", metric="pe")]
+    with session() as conn:
+        price = latest_close(conn, symbol)
+        news = symbol_news(conn, symbol, limit=5)
     return {
         "symbol": symbol,
         "what_this_is": f"{symbol} is a listed security (sector: {sector}).",
         "fit": fit,
+        "price": price,
+        "news": news,
+        "held": held is not None,
         "learn": learn,
         "disclaimer": "Not SEBI-registered investment advice.",
     }
