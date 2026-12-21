@@ -22,6 +22,7 @@ from app.learning import (
 )
 from app.learning.curriculum import BY_SLUG, cards_for_event
 from app.analytics.xray import xray as portfolio_xray
+from app.explain import explain_plan, explain_xray
 from app.plan import QUESTIONNAIRE, evaluate as plan_evaluate
 from app.markets import latest_close, movers as mkt_movers, search_tickers, symbol_news
 from app.repo import apply_latest_prices, load_holdings, load_transactions
@@ -146,6 +147,22 @@ def portfolio_xray_view() -> dict:
     with session() as conn:
         holdings = apply_latest_prices(conn, load_holdings(conn))
     return portfolio_xray(holdings)
+
+
+@app.get("/explain/xray")
+def explain_xray_view() -> dict:
+    """Grounded plain-English explanation of the X-ray (LLM or offline template)."""
+    with session() as conn:
+        holdings = apply_latest_prices(conn, load_holdings(conn))
+    return explain_xray(portfolio_xray(holdings))
+
+
+@app.post("/explain/plan")
+def explain_plan_view(body: PlanAnswers) -> dict:
+    """Grounded plain-English explanation of a Plan result."""
+    with session() as conn:
+        holdings = apply_latest_prices(conn, load_holdings(conn))
+    return explain_plan(plan_evaluate(body.answers, holdings))
 
 
 @app.get("/markets/movers")

@@ -109,6 +109,13 @@ export interface ConceptCard {
   due_date: string | null;
 }
 
+export interface Explanation {
+  mode: "llm" | "template";
+  model: string | null;
+  text: string;
+  fallback_reason?: string;
+}
+
 export interface TickerContext {
   symbol: string;
   what_this_is: string;
@@ -188,6 +195,8 @@ export const api = {
   gradeCard: (slug: string, grade: number) =>
     post<{ slug: string; interval_days: number; due_date: string | null }>(
       "/learn/grade", { slug, grade }),
+  explainXray: () => get<Explanation>("/explain/xray"),
+  explainPlan: (answers: number[]) => post<Explanation>("/explain/plan", { answers }),
 };
 
 export function fmtINR(n: number | null | undefined): string {

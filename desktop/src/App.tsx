@@ -5,7 +5,7 @@ import {
 import {
   api, fmtINR, fmtPct, Holding, Summary, Mover, Movers, SearchHit,
   NewsItem, TickerContext, Xray, PlanQuestion, PlanResult,
-  Alert, Filing, ConceptCard,
+  Alert, Filing, ConceptCard, Explanation,
 } from "./api";
 
 const COLORS = ["#58a6ff", "#3fb950", "#d29922", "#bc8cff", "#f85149", "#8b949e"];
@@ -161,6 +161,31 @@ function XrayPanel({ x }: { x: Xray }) {
         {x.flags.length === 0 && <li className="muted">No concentration flags.</li>}
       </ul>
       <p className="muted small">Reference: {x.benchmark.basis}</p>
+      <ExplainBox load={() => api.explainXray()} />
+    </div>
+  );
+}
+
+function ExplainBox({ load }: { load: () => Promise<Explanation> }) {
+  const [exp, setExp] = useState<Explanation | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function run() {
+    setBusy(true);
+    try { setExp(await load()); } catch (e) { /* keep prior */ } finally { setBusy(false); }
+  }
+  return (
+    <div className="explain">
+      <button onClick={run} disabled={busy}>
+        {busy ? "Thinking…" : "🧠 Explain this in plain English"}
+      </button>
+      {exp && (
+        <div className="explain-text">
+          <span className={`small ${exp.mode === "llm" ? "accent" : "muted"}`}>
+            {exp.mode === "llm" ? `AI · ${exp.model}` : "OFFLINE TEMPLATE (no LLM key)"}
+          </span>
+          <p>{exp.text}</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -212,12 +237,12 @@ function Plan() {
         <button disabled={!answered} onClick={submit}>See my model allocation →</button>
       </div>
 
-      {result && <PlanResultView r={result} />}
+      {result && <PlanResultView r={result} answers={answers} />}
     </>
   );
 }
 
-function PlanResultView({ r }: { r: PlanResult }) {
+function PlanResultView({ r, answers }: { r: PlanResult; answers: number[] }) {
   const m = r.model;
   return (
     <div className="plan-result">
@@ -258,6 +283,7 @@ function PlanResultView({ r }: { r: PlanResult }) {
       )}
 
       <p className="muted small">{r.note}</p>
+      <ExplainBox load={() => api.explainPlan(answers)} />
       <p className="disclaimer">{r.disclaimer}</p>
     </div>
   );

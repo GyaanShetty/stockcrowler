@@ -139,3 +139,11 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .quiz { display: flex; flex-direction: column; gap: 6px; }
 .opt.correct { border-color: var(--pos); color: var(--pos); }
 .opt.wrong { border-color: var(--neg); color: var(--neg); }
+
+/* v2 slice 6: explain */
+.explain { margin-top: 14px; }
+.explain-text {
+  margin-top: 10px; background: var(--bg); border: 1px solid var(--border);
+  border-radius: 6px; padding: 12px;
+}
+.explain-text p { margin: 6px 0 0; line-height: 1.55; }
