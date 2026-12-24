@@ -1,573 +1,267 @@
-import { useEffect, useState } from "react";
-import {
-  PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RTooltip,
-} from "recharts";
-import {
-  api, fmtINR, fmtPct, Holding, Summary, Mover, Movers, SearchHit,
-  NewsItem, TickerContext, Xray, PlanQuestion, PlanResult,
-  Alert, Filing, ConceptCard, Explanation,
-} from "./api";
+import { useState } from "react";
+import { api, Digest, DigestRequest, Source, MarketSnapshot } from "./api";
 
-const COLORS = ["#58a6ff", "#3fb950", "#d29922", "#bc8cff", "#f85149", "#8b949e"];
-type Tab = "dashboard" | "markets" | "plan" | "learn";
+const HORIZONS = [
+  { v: "short", label: "Short — within 3 years" },
+  { v: "medium", label: "Medium — 3 to 7 years" },
+  { v: "long", label: "Long — more than 7 years" },
+];
+const RISKS = [
+  { v: "low", label: "Low — I want stability" },
+  { v: "medium", label: "Medium — some ups and downs are fine" },
+  { v: "high", label: "High — I can ride out big swings for growth" },
+];
 
-export function App() {
-  const [tab, setTab] = useState<Tab>("dashboard");
-
+export default function App() {
+  const [digest, setDigest] = useState<Digest | null>(null);
   return (
-    <div className="app">
-      <div className="topbar">
-        <h1>MARKET MENTOR</h1>
-        <nav className="tabs">
-          <button className={tab === "dashboard" ? "tab on" : "tab"}
-                  onClick={() => setTab("dashboard")}>Dashboard</button>
-          <button className={tab === "markets" ? "tab on" : "tab"}
-                  onClick={() => setTab("markets")}>Markets</button>
-          <button className={tab === "plan" ? "tab on" : "tab"}
-                  onClick={() => setTab("plan")}>Plan</button>
-          <button className={tab === "learn" ? "tab on" : "tab"}
-                  onClick={() => setTab("learn")}>Learn</button>
-        </nav>
-      </div>
-
-      {tab === "dashboard" && <Dashboard />}
-      {tab === "markets" && <Markets />}
-      {tab === "plan" && <Plan />}
-      {tab === "learn" && <Learn />}
-
-      <p className="disclaimer">
-        Educational and decision-support tool, not SEBI-registered investment advice.
-      </p>
-    </div>
-  );
-}
-
-/* ---------------- Dashboard tab ---------------- */
-
-function Dashboard() {
-  const [summary, setSummary] = useState<Summary | null>(null);
-  const [holdings, setHoldings] = useState<Holding[]>([]);
-  const [alloc, setAlloc] = useState<Record<string, number>>({});
-  const [xray, setXray] = useState<Xray | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  async function load() {
-    try {
-      setError(null);
-      await api.sync();
-      const [s, h, a, x] = await Promise.all([
-        api.summary(), api.holdings(), api.allocation("sector"), api.xray(),
-      ]);
-      setSummary(s);
-      setHoldings(h);
-      setAlloc(a.allocation);
-      setXray(x);
-    } catch (e) {
-      setError(String(e) + " — is the core API running on :8787?");
-    }
-  }
-  useEffect(() => { load(); }, []);
-
-  const pieData = Object.entries(alloc).map(([name, value]) => ({ name, value }));
-  const signClass = (n: number) => (n >= 0 ? "pos" : "neg");
-
-  return (
-    <>
-      <div className="toolbar"><button onClick={load}>↻ Refresh</button></div>
-      {error && <p className="neg">{error}</p>}
-
-      <div className="grid">
-        <Stat label="Portfolio value" value={fmtINR(summary?.market_value)} />
-        <Stat label="Unrealised P&L" value={summary ? fmtINR(summary.pnl) : "—"}
-              cls={summary ? signClass(summary.pnl) : ""} />
-        <Stat label="Return" value={summary ? `${summary.pnl_pct.toFixed(1)}%` : "—"}
-              cls={summary ? signClass(summary.pnl_pct) : ""} />
-        <Stat label="XIRR (overall)" value={fmtPct(summary?.xirr_overall)} />
-      </div>
-
-      <div className="row">
-        <div>
-          <div className="section-title">Holdings</div>
-          <table>
-            <thead>
-              <tr><th>Symbol</th><th>Qty</th><th>Avg</th><th>LTP</th><th>Value</th></tr>
-            </thead>
-            <tbody>
-              {holdings.map((h) => (
-                <tr key={h.symbol}>
-                  <td>{h.symbol}</td>
-                  <td>{h.quantity}</td>
-                  <td>{fmtINR(h.avg_cost)}</td>
-                  <td>{fmtINR(h.last_price)}</td>
-                  <td>{fmtINR(h.market_value)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <div>
-          <div className="section-title">Allocation by sector</div>
-          <div style={{ height: 240 }}>
-            <ResponsiveContainer>
-              <PieChart>
-                <Pie data={pieData} dataKey="value" nameKey="name"
-                     innerRadius={50} outerRadius={90}>
-                  {pieData.map((_, i) => (
-                    <Cell key={i} fill={COLORS[i % COLORS.length]} />
-                  ))}
-                </Pie>
-                <RTooltip formatter={(v: number) => `${v}%`} />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      </div>
-
-      {xray && <XrayPanel x={xray} />}
-    </>
-  );
-}
-
-function XrayPanel({ x }: { x: Xray }) {
-  const c = x.concentration;
-  const scoreCls = x.score >= 70 ? "pos" : x.score >= 40 ? "" : "neg";
-  return (
-    <div className="xray">
-      <div className="section-title">Portfolio X-ray</div>
-      <div className="xray-body">
-        <div className="score-box">
-          <div className={`score ${scoreCls}`}>{x.score}</div>
-          <div className="muted small">DIVERSIFICATION · GRADE {x.grade}</div>
-        </div>
-        {c.top_holding && (
-          <div className="xray-stats">
-            <Metric k="Top holding" v={`${c.top_holding.name} · ${c.top_holding.weight.toFixed(1)}%`} />
-            <Metric k="Top sector" v={`${c.top_sector.name} · ${c.top_sector.weight.toFixed(1)}%`} />
-            <Metric k="Effective names" v={`${c.effective_stocks} / ${c.num_stocks}`} />
-            <Metric k="Sectors" v={`${c.num_sectors}`} />
-            <Metric k="HHI (stock)" v={c.hhi_stock.toFixed(3)} />
-            <Metric k="HHI (sector)" v={c.hhi_sector.toFixed(3)} />
-          </div>
-        )}
-      </div>
-      <ul className="flags">
-        {x.flags.map((f, i) => (
-          <li key={i} className={f.level === "warn" ? "neg" : "muted"}>
-            {f.level === "warn" ? "▲ " : "• "}{f.text}
-            <span className="muted small"> ({f.basis})</span>
-          </li>
-        ))}
-        {x.flags.length === 0 && <li className="muted">No concentration flags.</li>}
-      </ul>
-      <p className="muted small">Reference: {x.benchmark.basis}</p>
-      <ExplainBox load={() => api.explainXray()} />
-    </div>
-  );
-}
-
-function ExplainBox({ load }: { load: () => Promise<Explanation> }) {
-  const [exp, setExp] = useState<Explanation | null>(null);
-  const [busy, setBusy] = useState(false);
-  async function run() {
-    setBusy(true);
-    try { setExp(await load()); } catch (e) { /* keep prior */ } finally { setBusy(false); }
-  }
-  return (
-    <div className="explain">
-      <button onClick={run} disabled={busy}>
-        {busy ? "Thinking…" : "🧠 Explain this in plain English"}
-      </button>
-      {exp && (
-        <div className="explain-text">
-          <span className={`small ${exp.mode === "llm" ? "accent" : "muted"}`}>
-            {exp.mode === "llm" ? `AI · ${exp.model}` : "OFFLINE TEMPLATE (no LLM key)"}
-          </span>
-          <p>{exp.text}</p>
-        </div>
+    <div className="wrap">
+      <header>
+        <h1>Stock Crowler</h1>
+        <p className="sub">
+          Tell it your plan → it scans the market &amp; news → a research digest, with reasons.
+        </p>
+      </header>
+      {digest ? (
+        <DigestView d={digest} onReset={() => setDigest(null)} />
+      ) : (
+        <GoalForm onDone={setDigest} />
       )}
+      <footer>
+        Research &amp; education, not personalized or SEBI-registered advice.
+        It never tells you which securities to buy or sell.
+      </footer>
     </div>
   );
 }
 
-function Metric({ k, v }: { k: string; v: string }) {
-  return <div className="metric"><span className="muted small">{k}</span><span>{v}</span></div>;
-}
-
-/* ---------------- Plan tab ---------------- */
-
-function Plan() {
-  const [questions, setQuestions] = useState<PlanQuestion[]>([]);
-  const [answers, setAnswers] = useState<number[]>([]);
-  const [result, setResult] = useState<PlanResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api.planQuestionnaire()
-      .then((qs) => { setQuestions(qs); setAnswers(qs.map(() => -1)); })
-      .catch((e) => setError(String(e) + " — is the core API running on :8787?"));
-  }, []);
-
-  const answered = answers.length > 0 && answers.every((a) => a >= 0);
+function GoalForm({ onDone }: { onDone: (d: Digest) => void }) {
+  const [goal, setGoal] = useState("");
+  const [horizon, setHorizon] = useState("medium");
+  const [risk, setRisk] = useState("medium");
+  const [amount, setAmount] = useState("");
+  const [constraints, setConstraints] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
 
   async function submit() {
-    try { setError(null); setResult(await api.plan(answers)); }
-    catch (e) { setError(String(e)); }
-  }
-
-  return (
-    <>
-      {error && <p className="neg">{error}</p>}
-      <div className="section-title">Your risk profile</div>
-      {questions.map((q, qi) => (
-        <div key={q.id} className="question">
-          <div className="q-text">{q.text}</div>
-          <div className="q-opts">
-            {q.options.map((o) => (
-              <button key={o.label}
-                className={answers[qi] === o.score ? "opt on" : "opt"}
-                onClick={() => setAnswers((a) => a.map((v, i) => (i === qi ? o.score : v)))}>
-                {o.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
-      <div className="toolbar" style={{ justifyContent: "flex-start" }}>
-        <button disabled={!answered} onClick={submit}>See my model allocation →</button>
-      </div>
-
-      {result && <PlanResultView r={result} answers={answers} />}
-    </>
-  );
-}
-
-function PlanResultView({ r, answers }: { r: PlanResult; answers: number[] }) {
-  const m = r.model;
-  return (
-    <div className="plan-result">
-      <div className="section-title">
-        Model: {m.label} <span className="muted small">(score {r.score}/{r.max_score})</span>
-      </div>
-
-      <div className="alloc-bars">
-        <AllocBar label="Equity" pct={m.equity} color="#58a6ff" />
-        <AllocBar label="Debt" pct={m.debt} color="#3fb950" />
-        <AllocBar label="Gold" pct={m.gold} color="#d29922" />
-      </div>
-      <p className="muted small">{m.basis}</p>
-
-      <div className="section-title">Gap vs your visible holdings</div>
-      <table>
-        <thead><tr><th>Asset</th><th>You</th><th>Model</th><th>Gap</th></tr></thead>
-        <tbody>
-          {r.asset_gap.map((g) => (
-            <tr key={g.asset}>
-              <td>{g.asset}</td>
-              <td>{g.current.toFixed(0)}%</td>
-              <td>{g.target.toFixed(0)}%</td>
-              <td className={g.gap > 0 ? "pos" : g.gap < 0 ? "neg" : ""}>
-                {g.gap > 0 ? "+" : ""}{g.gap.toFixed(0)}%
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-
-      {r.sector_flags.length > 0 && (
-        <ul className="flags">
-          {r.sector_flags.map((f, i) => (
-            <li key={i} className="neg">▲ {f}</li>
-          ))}
-        </ul>
-      )}
-
-      <p className="muted small">{r.note}</p>
-      <ExplainBox load={() => api.explainPlan(answers)} />
-      <p className="disclaimer">{r.disclaimer}</p>
-    </div>
-  );
-}
-
-function AllocBar({ label, pct, color }: { label: string; pct: number; color: string }) {
-  return (
-    <div className="alloc-row">
-      <span className="alloc-label">{label}</span>
-      <div className="alloc-track">
-        <div className="alloc-fill" style={{ width: `${pct}%`, background: color }} />
-      </div>
-      <span className="alloc-pct">{pct}%</span>
-    </div>
-  );
-}
-
-/* ---------------- Learn tab ---------------- */
-
-function Learn() {
-  const [alerts, setAlerts] = useState<Alert[]>([]);
-  const [filings, setFilings] = useState<Filing[]>([]);
-  const [cards, setCards] = useState<ConceptCard[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-
-  async function load() {
+    setBusy(true);
+    setErr(null);
+    const req: DigestRequest = {
+      goal_text: goal.trim(),
+      horizon,
+      risk,
+      monthly_amount: amount ? Number(amount) : null,
+      constraints: constraints.trim(),
+    };
     try {
-      setError(null);
-      const [a, f, c] = await Promise.all([api.alerts(), api.filings(), api.learnCards()]);
-      setAlerts(a); setFilings(f); setCards(c);
-    } catch (e) {
-      setError(String(e) + " — is the core API running on :8787?");
+      onDone(await api.digest(req));
+    } catch (e: any) {
+      setErr(e?.message ?? "Request failed — is the backend running on :8787?");
+    } finally {
+      setBusy(false);
     }
   }
-  useEffect(() => { load(); }, []);
-
-  async function evaluate() {
-    try { const r = await api.evaluateAlerts(); setNote(`Evaluated — ${r.created} alert(s).`); await load(); }
-    catch (e) { setError(String(e)); }
-  }
-  async function grade(slug: string, g: number) {
-    const r = await api.gradeCard(slug, g);
-    setNote(`Scheduled "${slug}" — next review in ${r.interval_days} day(s).`);
-    await load();
-  }
-
-  const order = { due: 0, new: 1, scheduled: 2 } as const;
-  const sorted = [...cards].sort((a, b) => order[a.status] - order[b.status]);
 
   return (
+    <div className="panel form">
+      <label className="field">
+        <span>What are you investing for? Be specific.</span>
+        <textarea
+          rows={3}
+          placeholder="e.g. Build a retirement corpus by 55, and a house down-payment in ~6 years. I already invest in index funds and want to understand how to balance the rest."
+          value={goal}
+          onChange={(e) => setGoal(e.target.value)}
+        />
+      </label>
+
+      <label className="field">
+        <span>When will you need most of this money?</span>
+        <select value={horizon} onChange={(e) => setHorizon(e.target.value)}>
+          {HORIZONS.map((h) => (
+            <option key={h.v} value={h.v}>{h.label}</option>
+          ))}
+        </select>
+      </label>
+
+      <label className="field">
+        <span>How much market swing can you tolerate?</span>
+        <select value={risk} onChange={(e) => setRisk(e.target.value)}>
+          {RISKS.map((r) => (
+            <option key={r.v} value={r.v}>{r.label}</option>
+          ))}
+        </select>
+      </label>
+
+      <label className="field">
+        <span>How much can you invest each month? (optional, ₹)</span>
+        <input
+          type="number"
+          inputMode="numeric"
+          placeholder="25000"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+      </label>
+
+      <label className="field">
+        <span>Any constraints or preferences? (optional)</span>
+        <textarea
+          rows={2}
+          placeholder="e.g. avoid tobacco; keep it simple; already have an emergency fund; prefer SIPs over lump sum."
+          value={constraints}
+          onChange={(e) => setConstraints(e.target.value)}
+        />
+      </label>
+
+      {err && <p className="err">{err}</p>}
+      <button className="primary" onClick={submit} disabled={busy}>
+        {busy ? "Scanning market & news…" : "Build my research digest"}
+      </button>
+    </div>
+  );
+}
+
+function DigestView({ d, onReset }: { d: Digest; onReset: () => void }) {
+  const f = d.framework;
+  return (
+    <div className="digest">
+      <div className="digest-head">
+        <span className={`mode ${d.mode === "llm" ? "ai" : "tpl"}`}>
+          {d.mode === "llm" ? `AI · ${d.model}` : "Offline template (add an Anthropic key for AI prose)"}
+        </span>
+        <button className="ghost" onClick={onReset}>← New plan</button>
+      </div>
+
+      <div className="panel framework">
+        <div className="fw-label">{f.label} framework</div>
+        <AllocBar equity={f.equity} debt={f.debt} gold={f.gold} />
+      </div>
+
+      <div className="panel">
+        <Markdown md={d.digest_md} />
+      </div>
+
+      <MarketPulse snap={d.market_snapshot} />
+      <Sources list={d.sources} />
+
+      <p className="disclaimer">{d.disclaimer}</p>
+    </div>
+  );
+}
+
+function AllocBar({ equity, debt, gold }: { equity: number; debt: number; gold: number }) {
+  const seg = (v: number, cls: string, name: string) =>
+    v > 0 ? (
+      <div className={`seg ${cls}`} style={{ width: `${v}%` }} title={`${name} ${v}%`}>
+        {v}%
+      </div>
+    ) : null;
+  return (
     <>
-      {error && <p className="neg">{error}</p>}
-      {note && <p className="muted small">{note}</p>}
-
-      <div className="row">
-        <div>
-          <div className="section-title">Alerts
-            <button className="inline-btn" onClick={evaluate}>Evaluate now</button>
-          </div>
-          <ul className="feed">
-            {alerts.map((a) => (
-              <li key={a.id}>
-                <span className="badge-kind">{a.kind}</span>
-                {a.symbol && <span className="sym"> {a.symbol}</span>}
-                <span> {a.message}</span>
-              </li>
-            ))}
-            {alerts.length === 0 && (
-              <li className="muted">No alerts yet — needs ~20 days of price history
-                or an allocation target. Click “Evaluate now”.</li>
-            )}
-          </ul>
-        </div>
-
-        <div>
-          <div className="section-title">Filings</div>
-          <ul className="feed">
-            {filings.map((f) => (
-              <li key={f.id}>
-                {f.symbol && <span className="sym">{f.symbol} </span>}
-                {f.url ? <a href={f.url} target="_blank" rel="noreferrer">{f.title}</a>
-                       : <span>{f.title}</span>}
-                {f.category && <span className="muted small"> · {f.category}</span>}
-              </li>
-            ))}
-            {filings.length === 0 && (
-              <li className="muted">No filings pulled — the BSE source is blocked from
-                data-center IPs; works from a home connection.</li>
-            )}
-          </ul>
-        </div>
+      <div className="allocbar">
+        {seg(equity, "eq", "Equity")}
+        {seg(debt, "db", "Debt")}
+        {seg(gold, "gd", "Gold")}
       </div>
-
-      <div className="section-title">Concepts to learn</div>
-      <div className="cards">
-        {sorted.map((c) => <LearnCard key={c.slug} card={c} onGrade={grade} />)}
+      <div className="legend">
+        <span><i className="dot eq" /> Equity</span>
+        <span><i className="dot db" /> Debt</span>
+        <span><i className="dot gd" /> Gold</span>
       </div>
-
-      <p className="disclaimer">
-        Educational and decision-support tool, not SEBI-registered investment advice.
-      </p>
     </>
   );
 }
 
-function LearnCard({ card, onGrade }: { card: ConceptCard; onGrade: (s: string, g: number) => void }) {
-  const [open, setOpen] = useState(false);
-  const [picks, setPicks] = useState<Record<number, number>>({});
-  const statusCls = card.status === "due" ? "neg" : card.status === "new" ? "accent" : "muted";
-
+function MarketPulse({ snap }: { snap: MarketSnapshot }) {
+  if (!snap.date) return null;
   return (
-    <div className="learn-card">
-      <div className="learn-head" onClick={() => setOpen((o) => !o)}>
-        <span>{open ? "▾" : "▸"} {card.title}</span>
-        <span className={`small ${statusCls}`}>{card.status.toUpperCase()}</span>
+    <div className="panel pulse">
+      <div className="panel-title">
+        Market snapshot · {snap.date}{" "}
+        <span className="muted">(context only, not suggestions)</span>
       </div>
-      {open && (
-        <div className="learn-body">
-          <p>{card.body_md.replace(/\*\*/g, "")}</p>
-          {card.quiz.map((q, qi) => (
-            <div key={qi} className="quiz">
-              <div className="q-text small">{q.q}</div>
-              <div className="q-opts">
-                {q.options.map((o, oi) => {
-                  const picked = picks[qi];
-                  const cls = picked === undefined ? "opt"
-                    : oi === q.answer_idx ? "opt correct"
-                    : oi === picked ? "opt wrong" : "opt";
-                  return (
-                    <button key={oi} className={cls}
-                      onClick={() => setPicks((p) => ({ ...p, [qi]: oi }))}>{o}</button>
-                  );
-                })}
-              </div>
+      <div className="pulse-cols">
+        <div>
+          <div className="muted small">Movers up</div>
+          {snap.gainers.slice(0, 5).map((m) => (
+            <div key={m.symbol} className="row">
+              <span>{m.symbol}</span>
+              <span className="pos">{m.change_pct > 0 ? "+" : ""}{m.change_pct}%</span>
             </div>
           ))}
-          <div className="q-opts" style={{ marginTop: 10 }}>
-            <span className="muted small">Rate recall:</span>
-            <button className="opt" onClick={() => onGrade(card.slug, 1)}>Forgot</button>
-            <button className="opt" onClick={() => onGrade(card.slug, 3)}>OK</button>
-            <button className="opt" onClick={() => onGrade(card.slug, 5)}>Easy</button>
-          </div>
         </div>
-      )}
+        <div>
+          <div className="muted small">Movers down</div>
+          {snap.losers.slice(0, 5).map((m) => (
+            <div key={m.symbol} className="row">
+              <span>{m.symbol}</span>
+              <span className="neg">{m.change_pct}%</span>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
 
-/* ---------------- Markets tab ---------------- */
-
-function Markets() {
-  const [movers, setMovers] = useState<Movers | null>(null);
-  const [news, setNews] = useState<NewsItem[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [q, setQ] = useState("");
-  const [hits, setHits] = useState<SearchHit[]>([]);
-  const [selected, setSelected] = useState<TickerContext | null>(null);
-
-  async function load() {
-    try {
-      setError(null);
-      const [m, n] = await Promise.all([api.movers(8), api.news(25)]);
-      setMovers(m);
-      setNews(n);
-    } catch (e) {
-      setError(String(e) + " — is the core API running on :8787?");
-    }
-  }
-  useEffect(() => { load(); }, []);
-
-  useEffect(() => {
-    if (!q.trim()) { setHits([]); return; }
-    const t = setTimeout(async () => {
-      try { setHits(await api.searchTickers(q)); } catch { /* ignore */ }
-    }, 180);
-    return () => clearTimeout(t);
-  }, [q]);
-
-  async function pick(symbol: string) {
-    setQ(symbol);
-    setHits([]);
-    try { setSelected(await api.tickerContext(symbol)); } catch { setSelected(null); }
-  }
-
+function Sources({ list }: { list: Source[] }) {
+  if (!list.length) return null;
   return (
-    <>
-      <div className="toolbar"><button onClick={load}>↻ Refresh</button></div>
-      {error && <p className="neg">{error}</p>}
-
-      <div className="search-wrap">
-        <input className="search" placeholder="Search any NSE ticker — e.g. INFY, TATA, HDFC"
-               value={q} onChange={(e) => setQ(e.target.value)} />
-        {hits.length > 0 && (
-          <ul className="hits">
-            {hits.map((h) => (
-              <li key={h.symbol} onClick={() => pick(h.symbol)}>
-                <span className="sym">{h.symbol}</span>
-                <span className="muted">{fmtINR(h.close)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      {selected && <TickerCard ctx={selected} onClose={() => setSelected(null)} />}
-
-      <div className="row">
-        <MoversList title="Top gainers" items={movers?.gainers ?? []} />
-        <MoversList title="Top losers" items={movers?.losers ?? []} />
-      </div>
-      {movers?.date && (
-        <p className="muted small">
-          {movers.date} · change = {movers.basis} (intraday, until prev-close is added)
-        </p>
-      )}
-
-      <div className="section-title">Market news</div>
-      <ul className="news">
-        {news.map((n) => (
-          <li key={n.id}>
-            <a href={n.url} target="_blank" rel="noreferrer">{n.title}</a>
-            <span className="muted small"> · {n.source}</span>
+    <div className="panel sources">
+      <div className="panel-title">Sources — headlines scanned</div>
+      <ol>
+        {list.map((s) => (
+          <li key={s.n}>
+            <a href={s.url} target="_blank" rel="noreferrer">{s.title}</a>
+            <span className="muted"> — {s.source}</span>
           </li>
         ))}
-        {news.length === 0 && <li className="muted">No news yet — run the news sweep.</li>}
-      </ul>
-    </>
-  );
-}
-
-function MoversList({ title, items }: { title: string; items: Mover[] }) {
-  return (
-    <div>
-      <div className="section-title">{title}</div>
-      <table>
-        <thead><tr><th>Symbol</th><th>Close</th><th>Change</th></tr></thead>
-        <tbody>
-          {items.map((m) => (
-            <tr key={m.symbol}>
-              <td>{m.symbol}</td>
-              <td>{fmtINR(m.close)}</td>
-              <td className={m.change_pct >= 0 ? "pos" : "neg"}>
-                {m.change_pct >= 0 ? "+" : ""}{m.change_pct.toFixed(2)}%
-              </td>
-            </tr>
-          ))}
-          {items.length === 0 && <tr><td colSpan={3} className="muted">No data</td></tr>}
-        </tbody>
-      </table>
+      </ol>
     </div>
   );
 }
 
-function TickerCard({ ctx, onClose }: { ctx: TickerContext; onClose: () => void }) {
-  return (
-    <div className="ticker-card">
-      <div className="ticker-head">
-        <span className="sym big">{ctx.symbol}</span>
-        {ctx.price && <span className="muted">{fmtINR(ctx.price.close)} · {ctx.price.date}</span>}
-        {ctx.held && <span className="badge">HELD</span>}
-        <button className="x" onClick={onClose}>✕</button>
-      </div>
-      <div className="muted">{ctx.what_this_is}</div>
-      <div>{ctx.fit}</div>
-      {ctx.news.length > 0 && (
-        <ul className="news small">
-          {ctx.news.map((n) => (
-            <li key={n.id}><a href={n.url} target="_blank" rel="noreferrer">{n.title}</a></li>
-          ))}
+/** Tiny Markdown renderer: ## headings, - bullets, **bold**, _italic_, blank lines. */
+function Markdown({ md }: { md: string }) {
+  const lines = md.split("\n");
+  const out: JSX.Element[] = [];
+  let list: string[] = [];
+  const flush = () => {
+    if (list.length) {
+      out.push(
+        <ul key={`ul-${out.length}`}>
+          {list.map((t, i) => <li key={i}>{inline(t)}</li>)}
         </ul>
-      )}
-      {ctx.learn.length > 0 && (
-        <div className="muted small">Learn: {ctx.learn.map((l) => l.title).join(" · ")}</div>
-      )}
-    </div>
-  );
+      );
+      list = [];
+    }
+  };
+  lines.forEach((raw, i) => {
+    const line = raw.trimEnd();
+    if (line.startsWith("## ")) { flush(); out.push(<h2 key={i}>{inline(line.slice(3))}</h2>); }
+    else if (line.startsWith("# ")) { flush(); out.push(<h2 key={i}>{inline(line.slice(2))}</h2>); }
+    else if (line.startsWith("- ")) { list.push(line.slice(2)); }
+    else if (line.trim() === "") { flush(); }
+    else { flush(); out.push(<p key={i}>{inline(line)}</p>); }
+  });
+  flush();
+  return <>{out}</>;
 }
 
-function Stat({ label, value, cls = "" }: { label: string; value: string; cls?: string }) {
-  return (
-    <div className="card">
-      <div className="label">{label}</div>
-      <div className={`value ${cls}`}>{value}</div>
-    </div>
-  );
+function inline(text: string): (string | JSX.Element)[] {
+  const parts: (string | JSX.Element)[] = [];
+  const re = /(\*\*[^*]+\*\*|_[^_]+_)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let k = 0;
+  while ((m = re.exec(text))) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    const tok = m[0];
+    if (tok.startsWith("**")) parts.push(<strong key={k++}>{tok.slice(2, -2)}</strong>);
+    else parts.push(<em key={k++}>{tok.slice(1, -1)}</em>);
+    last = m.index + tok.length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
 }

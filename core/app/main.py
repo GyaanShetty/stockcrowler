@@ -23,6 +23,7 @@ from app.learning import (
 from app.learning.curriculum import BY_SLUG, cards_for_event
 from app.analytics.xray import xray as portfolio_xray
 from app.explain import explain_plan, explain_xray
+from app.digest import build_digest
 from app.plan import QUESTIONNAIRE, evaluate as plan_evaluate
 from app.markets import latest_close, movers as mkt_movers, search_tickers, symbol_news
 from app.repo import apply_latest_prices, load_holdings, load_transactions
@@ -47,6 +48,28 @@ app.add_middleware(
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "version": __version__, "broker": settings.broker_provider}
+
+
+class DigestRequest(BaseModel):
+    goal_text: str = ""
+    horizon: str = "medium"       # short | medium | long
+    risk: str = "medium"          # low | medium | high
+    monthly_amount: float | None = None
+    constraints: str = ""
+
+
+@app.post("/digest")
+def digest(req: DigestRequest) -> dict:
+    """The core flow: describe a plan -> scan news + market -> grounded digest."""
+    with session() as conn:
+        return build_digest(
+            conn,
+            goal_text=req.goal_text,
+            horizon=req.horizon,
+            risk=req.risk,
+            monthly_amount=req.monthly_amount,
+            constraints=req.constraints,
+        )
 
 
 @app.post("/sync")
