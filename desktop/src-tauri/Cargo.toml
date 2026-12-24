@@ -1,7 +1,7 @@
 [package]
-name = "market-mentor"
+name = "stock-crowler"
 version = "0.1.0"
-description = "Market Mentor desktop shell"
+description = "Stock Crowler desktop shell"
 edition = "2021"
 
 [build-dependencies]

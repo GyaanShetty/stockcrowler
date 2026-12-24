@@ -1,404 +1,142 @@
-"""Local REST API for Market Mentor (M1).
+"""Local REST API for Stock Crowler.
 
-Binds to 127.0.0.1 only — nothing is exposed off the machine. Read-only with
-respect to the broker; the only writes are into the local SQLite store.
+One flow: the user describes their plan in detail, the engine scans the stored
+universe (NSE tickers + prices, mutual-fund NAVs, news) and returns a concrete,
+reasoned investment plan. Binds to 127.0.0.1 only — nothing is exposed off the
+machine, and the API is read-only with respect to the outside world (the only
+writes are into the local SQLite store during a scan refresh).
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
-from pydantic import BaseModel
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.alerts import drift_alerts, store_alerts
-from app.analytics.allocation import SECTOR_MAP, allocation, holding_xirr
+from app.advisor import GoalInput, build_plan
+from app.advisor.engine import scan_universe
+from app.advisor.narrative import generate_narrative
 from app.config import settings
 from app.db import session
-from app.learning import (
-    add_journal_entry, due_reviews, explain_like_i_hold_it, grade_concept,
-    journal_due, seed_concepts,
-)
-from app.learning.curriculum import BY_SLUG, cards_for_event
-from app.analytics.xray import xray as portfolio_xray
-from app.explain import explain_plan, explain_xray
-from app.plan import QUESTIONNAIRE, evaluate as plan_evaluate
-from app.markets import latest_close, movers as mkt_movers, search_tickers, symbol_news
-from app.repo import apply_latest_prices, load_holdings, load_transactions
-from app.scenario import scenario
-from app.sync import sync_portfolio
-from app.tax import estimate_tax, match_fifo, realised_summary, unrealised_view
 
-app = FastAPI(title="Market Mentor Core", version=__version__)
+app = FastAPI(title="Stock Crowler Core", version=__version__)
 
-# The Tauri dev server (Vite) runs on localhost; allow it in dev.
+# Local-first: allow any localhost origin (Vite dev server, the desktop shell,
+# the extension panel) plus the Tauri scheme. The server binds to 127.0.0.1.
 app.add_middleware(
     CORSMiddleware,
-    # Local-first app: allow any localhost/127.0.0.1 origin (Vite, the desktop
-    # shell, and the extension panel loaded as a local page) plus the Tauri
-    # scheme. Nothing is exposed beyond the machine (server binds to 127.0.0.1).
     allow_origin_regex=r"^(https?://(localhost|127\.0\.0\.1)(:\d+)?|tauri://localhost)$",
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
 
+def _last_weekday(d: date) -> date:
+    while d.weekday() >= 5:  # Sat/Sun
+        d -= timedelta(days=1)
+    return d
+
+
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "version": __version__, "broker": settings.broker_provider}
+    return {"status": "ok", "version": __version__, "app": "stock-crowler"}
 
 
-@app.post("/sync")
-def sync() -> dict:
+@app.get("/scan/status")
+def scan_status() -> dict:
+    """What the scanner currently knows: universe size, freshness, news count."""
     with session() as conn:
-        return sync_portfolio(conn)
-
-
-@app.get("/holdings")
-def holdings() -> list[dict]:
-    with session() as conn:
-        hs = apply_latest_prices(conn, load_holdings(conn))
-    out = []
-    for h in hs:
-        out.append({
-            **h.model_dump(),
-            "invested": round(h.invested, 2),
-            "market_value": round(h.market_value, 2) if h.market_value else None,
-        })
-    return out
-
-
-@app.get("/portfolio/summary")
-def summary() -> dict:
-    with session() as conn:
-        hs = apply_latest_prices(conn, load_holdings(conn))
-        txns = load_transactions(conn)
-    invested = sum(h.invested for h in hs)
-    mv = sum((h.market_value or h.invested) for h in hs)
-    xirrs = holding_xirr(hs, txns, as_of=date.today())
+        s = scan_universe(conn)
     return {
-        "invested": round(invested, 2),
-        "market_value": round(mv, 2),
-        "pnl": round(mv - invested, 2),
-        "pnl_pct": round(100.0 * (mv - invested) / invested, 2) if invested else 0.0,
-        "xirr_overall": xirrs.get("overall"),
-        "num_holdings": len(hs),
-        "disclaimer": "Educational and decision-support tool, not SEBI-registered "
-                      "investment advice.",
+        "as_of": s["as_of"],
+        "universe_size": s["universe_size"],
+        "news_headlines": s["news_headlines"],
+        "nav_rows": s["nav_rows"],
+        "ready": bool(s["as_of"]),
     }
 
 
-@app.get("/portfolio/allocation")
-def portfolio_allocation(dimension: str = "sector") -> dict:
+@app.post("/scan/refresh")
+def scan_refresh() -> dict:
+    """Pull fresh data from the public sources into the local store.
+
+    Each source is independent: if one is blocked (e.g. from a datacenter IP),
+    the others still land. Returns a per-source result so the UI can be honest
+    about what actually refreshed.
+    """
+    results: dict[str, object] = {}
     with session() as conn:
-        hs = apply_latest_prices(conn, load_holdings(conn))
-    return {"dimension": dimension, "allocation": allocation(hs, dimension)}
+        # NSE EOD prices (the ticker universe).
+        try:
+            from app.crawlers.bhavcopy import run_eod_pull
+
+            d = _last_weekday(date.today() - timedelta(days=1))
+            results["prices"] = {"ok": True, "rows": run_eod_pull(conn, d), "as_of": d.isoformat()}
+        except Exception as exc:  # noqa: BLE001
+            results["prices"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        # AMFI mutual-fund NAVs.
+        try:
+            from app.crawlers.amfi import run_nav_pull
+
+            results["navs"] = {"ok": True, "rows": run_nav_pull(conn)}
+        except Exception as exc:  # noqa: BLE001
+            results["navs"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        # Market news headlines.
+        try:
+            from app.crawlers.news import run_news_sweep
+
+            results["news"] = {"ok": True, "rows": run_news_sweep(conn)}
+        except Exception as exc:  # noqa: BLE001
+            results["news"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    return {"results": results}
 
 
-@app.get("/portfolio/xirr")
-def portfolio_xirr() -> dict:
-    with session() as conn:
-        hs = apply_latest_prices(conn, load_holdings(conn))
-        txns = load_transactions(conn)
-    return holding_xirr(hs, txns)
-
-
-@app.get("/sources")
-def sources() -> list[dict]:
-    with session() as conn:
-        rows = conn.execute("SELECT * FROM sources ORDER BY name").fetchall()
-    return [dict(r) for r in rows]
-
-
-# ---------------------------------------------------------------------------
-# M2: news, alerts
-# ---------------------------------------------------------------------------
-@app.get("/news")
-def news(limit: int = 50) -> list[dict]:
-    with session() as conn:
-        rows = conn.execute(
-            "SELECT * FROM news ORDER BY COALESCE(published_at, fetched_at) DESC "
-            "LIMIT ?", (limit,)).fetchall()
-    return [dict(r) for r in rows]
-
-
-class PlanAnswers(BaseModel):
-    answers: list[int]
-
-
-@app.get("/plan/questionnaire")
-def plan_questionnaire() -> list[dict]:
-    """The risk questionnaire (questions + scored options)."""
-    return QUESTIONNAIRE
-
-
-@app.post("/plan")
-def plan_evaluate_view(body: PlanAnswers) -> dict:
-    """Map answers to a public model allocation + gap vs visible holdings."""
-    with session() as conn:
-        holdings = apply_latest_prices(conn, load_holdings(conn))
-    return plan_evaluate(body.answers, holdings)
-
-
-@app.get("/portfolio/xray")
-def portfolio_xray_view() -> dict:
-    """Concentration + diversification score for the current holdings."""
-    with session() as conn:
-        holdings = apply_latest_prices(conn, load_holdings(conn))
-    return portfolio_xray(holdings)
-
-
-@app.get("/explain/xray")
-def explain_xray_view() -> dict:
-    """Grounded plain-English explanation of the X-ray (LLM or offline template)."""
-    with session() as conn:
-        holdings = apply_latest_prices(conn, load_holdings(conn))
-    return explain_xray(portfolio_xray(holdings))
-
-
-@app.post("/explain/plan")
-def explain_plan_view(body: PlanAnswers) -> dict:
-    """Grounded plain-English explanation of a Plan result."""
-    with session() as conn:
-        holdings = apply_latest_prices(conn, load_holdings(conn))
-    return explain_plan(plan_evaluate(body.answers, holdings))
-
-
-@app.get("/markets/movers")
-def markets_movers(limit: int = 10) -> dict:
-    """Top gainers/losers for the latest trading day (intraday open->close %)."""
-    with session() as conn:
-        return mkt_movers(conn, limit=limit)
-
-
-@app.get("/tickers/search")
-def tickers_search(q: str, limit: int = 20) -> list[dict]:
-    """Search the full stored NSE/BSE universe by symbol substring."""
-    with session() as conn:
-        return search_tickers(conn, q, limit=limit)
-
-
-@app.get("/alerts")
-def get_alerts(unacknowledged_only: bool = True) -> list[dict]:
-    q = "SELECT * FROM alerts"
-    if unacknowledged_only:
-        q += " WHERE acknowledged = 0"
-    q += " ORDER BY created_at DESC"
-    with session() as conn:
-        return [dict(r) for r in conn.execute(q).fetchall()]
-
-
-@app.post("/alerts/evaluate")
-def evaluate_alerts() -> dict:
-    """Compute drift alerts from current allocation vs stored targets."""
-    with session() as conn:
-        hs = apply_latest_prices(conn, load_holdings(conn))
-        cur = allocation(hs, "sector")
-        tgt_rows = conn.execute(
-            "SELECT key, target_pct FROM target_allocation WHERE dimension='sector'"
-        ).fetchall()
-        target = {r["key"]: r["target_pct"] for r in tgt_rows}
-        n = store_alerts(conn, drift_alerts(cur, target)) if target else 0
-    return {"new_alerts": n}
-
-
-# ---------------------------------------------------------------------------
-# M3: learning
-# ---------------------------------------------------------------------------
-@app.get("/learn/curriculum")
-def curriculum() -> list[dict]:
-    return [{"slug": c.slug, "title": c.title, "node": c.curriculum_node}
-            for c in BY_SLUG.values()]
-
-
-@app.get("/learn/due")
-def learn_due() -> dict:
-    with session() as conn:
-        seed_concepts(conn)
-        return {"due_concepts": due_reviews(conn), "journal_due": journal_due(conn)}
-
-
-@app.get("/learn/cards")
-def learn_cards() -> list[dict]:
-    """Full concept cards (teaching body + quiz), each with its review status:
-    'new' (never studied), 'due' (review date reached), or 'scheduled'."""
-    today = date.today().isoformat()
-    with session() as conn:
-        seed_concepts(conn)
-        reviews = {r["slug"]: r["due_date"] for r in conn.execute(
-            "SELECT slug, due_date FROM concept_reviews").fetchall()}
-    out = []
-    for c in BY_SLUG.values():
-        if c.slug not in reviews:
-            status, due_date = "new", None
-        else:
-            due_date = reviews[c.slug]
-            status = "due" if (due_date and due_date <= today) else "scheduled"
-        out.append({
-            "slug": c.slug, "title": c.title, "node": c.curriculum_node,
-            "body_md": c.body_md, "quiz": c.quiz,
-            "status": status, "due_date": due_date,
-        })
-    return out
-
-
-class GradeIn(BaseModel):
-    slug: str
-    grade: int
-
-
-@app.post("/learn/grade")
-def learn_grade(body: GradeIn) -> dict:
-    with session() as conn:
-        seed_concepts(conn)
-        state = grade_concept(conn, body.slug, body.grade)
-    return {"slug": body.slug, "interval_days": state.interval,
-            "due_date": state.due_date.isoformat() if state.due_date else None}
-
-
-@app.get("/learn/explain")
-def learn_explain(metric: str, symbol: str) -> dict:
-    with session() as conn:
-        hs = {h.symbol.upper(): h for h in apply_latest_prices(conn, load_holdings(conn))}
-    h = hs.get(symbol.upper())
-    holding = h.model_dump() if h else {"symbol": symbol.upper()}
-    return explain_like_i_hold_it(metric, holding)
-
-
-class JournalIn(BaseModel):
-    symbol: str
-    thesis: str
-
-
-@app.post("/journal")
-def journal_add(body: JournalIn) -> dict:
-    with session() as conn:
-        jid = add_journal_entry(conn, body.symbol, body.thesis)
-    return {"id": jid}
-
-
-# ---------------------------------------------------------------------------
-# M4: scenario sandbox (LLM review is a separate CLI/endpoint needing a key)
-# ---------------------------------------------------------------------------
-class ScenarioIn(BaseModel):
-    frm: str
-    to: str
-    amount: float
-
-
-@app.post("/scenario")
-def run_scenario(body: ScenarioIn) -> dict:
-    with session() as conn:
-        hs = apply_latest_prices(conn, load_holdings(conn))
-    return scenario(hs, body.frm, body.to, body.amount)
-
-
-# ---------------------------------------------------------------------------
-# M6: tax view
-# ---------------------------------------------------------------------------
-@app.get("/fundamentals/{symbol}")
-def fundamentals(symbol: str) -> dict:
-    from app.fundamentals import compute_ratios
-
-    with session() as conn:
-        hs = {h.symbol.upper(): h for h in apply_latest_prices(conn, load_holdings(conn))}
-        h = hs.get(symbol.upper())
-        price = (h.last_price or h.avg_cost) if h else None
-        return compute_ratios(conn, symbol, price)
-
-
-@app.post("/fundamentals/import")
-def fundamentals_import(body: dict) -> dict:
-    """Ingest your own fundamentals CSV (safe, personal-use source)."""
-    from app.fundamentals import parse_fundamentals_csv, store_fundamentals
-
-    rows = parse_fundamentals_csv(body.get("csv", ""))
-    with session() as conn:
-        n = store_fundamentals(conn, rows)
-    return {"imported": n}
-
-
-@app.get("/nav")
-def nav(limit: int = 50) -> list[dict]:
-    with session() as conn:
-        rows = conn.execute(
-            "SELECT * FROM nav ORDER BY date DESC LIMIT ?", (limit,)).fetchall()
-    return [dict(r) for r in rows]
-
-
-@app.get("/filings")
-def filings(limit: int = 50) -> list[dict]:
-    with session() as conn:
-        rows = conn.execute(
-            "SELECT * FROM filings ORDER BY COALESCE(filed_at, fetched_at) DESC "
-            "LIMIT ?", (limit,)).fetchall()
-    return [dict(r) for r in rows]
-
-
-@app.get("/tax/view")
-def tax_view(stcg_rate: float = 0.20, ltcg_rate: float = 0.125) -> dict:
-    with session() as conn:
-        txns = load_transactions(conn)
-        hs = apply_latest_prices(conn, load_holdings(conn))
-    realised, open_lots = match_fifo(txns)
-    realised_sum = realised_summary(realised)
-    prices = {h.symbol.upper(): (h.last_price or h.avg_cost) for h in hs}
-    unreal = unrealised_view(open_lots, prices)
+@app.get("/advisor/questions")
+def advisor_questions() -> dict:
+    """The detailed intake form the UI renders, in order."""
     return {
-        "realised": realised_sum,
-        "estimated_tax": estimate_tax(realised_sum, stcg_rate, ltcg_rate),
-        **unreal,
-        "disclaimer": "Educational only. Verify current tax rates before filing.",
+        "fields": [
+            {"id": "lump_sum", "label": "Lump sum you can invest now (₹)", "type": "number", "min": 0, "placeholder": "e.g. 200000"},
+            {"id": "monthly", "label": "How much can you invest every month (₹)", "type": "number", "min": 0, "placeholder": "e.g. 25000"},
+            {"id": "horizon_years", "label": "For how many years? (your time horizon)", "type": "number", "min": 1, "max": 50, "placeholder": "e.g. 15"},
+            {"id": "goal", "label": "What is this money for?", "type": "select", "options": [
+                {"value": "wealth", "label": "Build long-term wealth"},
+                {"value": "retirement", "label": "Retirement"},
+                {"value": "house", "label": "Buy a house"},
+                {"value": "education", "label": "Child's education"},
+                {"value": "income", "label": "Regular income"},
+                {"value": "short_term", "label": "A short-term goal"},
+            ]},
+            {"id": "risk", "label": "How would you handle a 30% drop in a year?", "type": "select", "options": [
+                {"value": "conservative", "label": "I'd panic / can't afford losses (Conservative)"},
+                {"value": "moderate", "label": "I'd be uneasy but hold (Moderate)"},
+                {"value": "aggressive", "label": "I'd buy more — I'm in it for the long run (Aggressive)"},
+            ]},
+            {"id": "age", "label": "Your age (optional)", "type": "number", "min": 18, "max": 100, "optional": True, "placeholder": "e.g. 32"},
+            {"id": "emergency_fund_months", "label": "Months of expenses already saved as emergency fund", "type": "number", "min": 0, "optional": True, "placeholder": "e.g. 6"},
+            {"id": "constraints", "label": "Any preferences or things to avoid? (free text)", "type": "textarea", "optional": True,
+             "placeholder": "e.g. India only, no tobacco, large cap only, want dividend income"},
+            {"id": "existing_note", "label": "Anything about what you already hold? (optional)", "type": "textarea", "optional": True,
+             "placeholder": "e.g. I already have ₹3L in a Nifty index fund"},
+        ],
     }
 
 
-# ---------------------------------------------------------------------------
-# M5: extension ticker context
-# ---------------------------------------------------------------------------
-@app.get("/ticker/{symbol}/context")
-def ticker_context(symbol: str) -> dict:
-    symbol = symbol.upper()
+@app.post("/advisor/plan")
+def advisor_plan(goal: GoalInput, explain: bool = True) -> dict:
+    """Scan the universe and return a concrete, reasoned plan for these goals."""
     with session() as conn:
-        hs = {h.symbol.upper(): h for h in apply_latest_prices(conn, load_holdings(conn))}
-        total = sum((h.market_value or h.invested) for h in hs.values()) or 1.0
-    held = hs.get(symbol)
-    sector = SECTOR_MAP.get(symbol, "Unclassified")
-    if held:
-        wt = 100.0 * (held.market_value or held.invested) / total
-        fit = (f"You hold {held.quantity:g} shares of {symbol} "
-               f"({wt:.1f}% of your portfolio; sector: {sector}).")
-    else:
-        fit = (f"You don't currently hold {symbol}. Sector: {sector}. "
-               "Adding it would change your allocation and concentration.")
-    learn = [{"slug": c.slug, "title": c.title}
-             for c in cards_for_event("metric_view", metric="pe")]
-    with session() as conn:
-        price = latest_close(conn, symbol)
-        news = symbol_news(conn, symbol, limit=5)
-    return {
-        "symbol": symbol,
-        "what_this_is": f"{symbol} is a listed security (sector: {sector}).",
-        "fit": fit,
-        "price": price,
-        "news": news,
-        "held": held is not None,
-        "learn": learn,
-        "disclaimer": "Not SEBI-registered investment advice.",
-    }
+        plan = build_plan(conn, goal)
+    if explain:
+        plan["narrative"] = generate_narrative(plan)
+    return plan
 
 
 def main() -> None:
-    import os
-
     import uvicorn
 
-    if os.environ.get("MM_SCHEDULER", "").lower() in {"1", "true", "yes", "on"}:
-        from app.scheduler import build_scheduler
-
-        build_scheduler().start()
-
-    uvicorn.run(app, host=settings.api_host, port=settings.api_port)
+    uvicorn.run(app, host=settings.api_host, port=settings.api_port, log_level="info")
 
 
 if __name__ == "__main__":

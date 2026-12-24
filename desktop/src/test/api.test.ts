@@ -1,15 +1,17 @@
 import { describe, it, expect } from "vitest";
-import { fmtINR, fmtPct } from "../api";
+import { rupees } from "../api";
 
-describe("formatting helpers", () => {
-  it("formats INR with grouping and no decimals", () => {
-    expect(fmtINR(1234567)).toBe("₹12,34,567");
+describe("rupees()", () => {
+  it("renders zero / falsy as ₹0", () => {
+    expect(rupees(0)).toBe("₹0");
+    expect(rupees(null)).toBe("₹0");
+    expect(rupees(undefined)).toBe("₹0");
   });
-  it("renders em dash for null", () => {
-    expect(fmtINR(null)).toBe("—");
-    expect(fmtPct(null)).toBe("—");
+  it("groups small amounts the Indian way", () => {
+    expect(rupees(45000)).toBe("₹45,000");
   });
-  it("formats a rate as a percentage", () => {
-    expect(fmtPct(0.1234)).toBe("12.3%");
+  it("compacts lakhs and crores", () => {
+    expect(rupees(150000)).toBe("₹1.50 L");
+    expect(rupees(12028231)).toBe("₹1.20 cr");
   });
 });
