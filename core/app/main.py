@@ -25,7 +25,9 @@ from app.analytics.xray import xray as portfolio_xray
 from app.explain import explain_plan, explain_xray
 from app.digest import build_digest
 from app.plan import QUESTIONNAIRE, evaluate as plan_evaluate
-from app.markets import latest_close, movers as mkt_movers, search_tickers, symbol_news
+from app.markets import (
+    latest_close, market_pulse, movers as mkt_movers, search_tickers, symbol_news,
+)
 from app.repo import apply_latest_prices, load_holdings, load_transactions
 from app.scenario import scenario
 from app.sync import sync_portfolio
@@ -193,6 +195,13 @@ def markets_movers(limit: int = 10) -> dict:
     """Top gainers/losers for the latest trading day (intraday open->close %)."""
     with session() as conn:
         return mkt_movers(conn, limit=limit)
+
+
+@app.get("/market/pulse")
+def market_pulse_view() -> dict:
+    """Market breadth for the latest day (advancers/decliners, avg move)."""
+    with session() as conn:
+        return market_pulse(conn)
 
 
 @app.get("/tickers/search")

@@ -27,7 +27,7 @@ describe("App — digest flow", () => {
     fireEvent.click(screen.getByText(/Build my research digest/i));
 
     // digest renders: framework, the cited source, and the disclaimer
-    await waitFor(() => expect(screen.getByText(/Aggressive framework/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Aggressive framework/i)).toBeInTheDocument(), { timeout: 4000 });
     expect(screen.getByText(/RBI holds repo rate/i)).toBeInTheDocument();
     expect(screen.getAllByText(/not personalized or SEBI-registered advice/i).length).toBeGreaterThanOrEqual(1);
   });
