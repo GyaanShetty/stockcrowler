@@ -87,10 +87,15 @@ export interface Digest {
   disclaimer: string;
 }
 
+export interface Quote { symbol: string; exchange: string | null; date: string | null; open: number | null; close: number | null; }
+export interface RefreshResult { prices_added: number; price_date: string | null; news_added: number; errors: string[]; }
+
 export const api = {
   pulse: () => get<Pulse>("/market/pulse"),
   movers: (limit = 6) => get<Movers>(`/markets/movers?limit=${limit}`),
   searchTickers: (q: string) => get<SearchHit[]>(`/tickers/search?q=${encodeURIComponent(q)}&limit=8`),
   tickerContext: (sym: string) => get<TickerContext>(`/ticker/${encodeURIComponent(sym)}/context`),
+  quote: (sym: string) => get<Quote>(`/quote/${encodeURIComponent(sym)}`),
   digest: (req: DigestRequest) => post<Digest>("/digest", req),
+  refresh: () => post<RefreshResult>("/market/refresh", {}),
 };

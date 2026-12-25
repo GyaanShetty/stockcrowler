@@ -204,6 +204,48 @@ def market_pulse_view() -> dict:
         return market_pulse(conn)
 
 
+@app.get("/quote/{symbol}")
+def quote(symbol: str) -> dict:
+    """Latest stored close for a symbol (for the watchlist)."""
+    with session() as conn:
+        q = latest_close(conn, symbol)
+    return q or {"symbol": symbol.upper(), "exchange": None, "date": None,
+                 "open": None, "close": None}
+
+
+@app.post("/market/refresh")
+def market_refresh() -> dict:
+    """Re-pull EOD prices (latest available trading day) and sweep news.
+    Resilient: network failures are reported, not raised."""
+    from datetime import timedelta
+
+    from app.crawlers.bhavcopy import run_eod_pull
+    from app.crawlers.news import run_news_sweep
+
+    prices_added = 0
+    price_date = None
+    errors: list[str] = []
+    with session() as conn:
+        today = date.today()
+        for off in range(0, 6):  # walk back over weekends/holidays
+            d = today - timedelta(days=off)
+            try:
+                n = run_eod_pull(conn, d)
+                if n > 0:
+                    prices_added, price_date = n, d.isoformat()
+                    break
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"prices {d.isoformat()}: {e}")
+        try:
+            news_added = run_news_sweep(conn)
+        except Exception as e:  # noqa: BLE001
+            news_added = 0
+            errors.append(f"news: {e}")
+        conn.commit()
+    return {"prices_added": prices_added, "price_date": price_date,
+            "news_added": news_added, "errors": errors}
+
+
 @app.get("/tickers/search")
 def tickers_search(q: str, limit: int = 20) -> list[dict]:
     """Search the full stored NSE/BSE universe by symbol substring."""
